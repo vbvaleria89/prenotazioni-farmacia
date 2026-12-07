@@ -30,10 +30,8 @@ class StaffCalendar extends StatefulWidget {
 class _StaffCalendarState extends State<StaffCalendar> {
   /// 0 = mese, 1 = settimana
   int _mode = 0;
-  /// true = solo appuntamenti dell'utente loggato; false = calendario generale (solo admin).
-  bool _onlyMe = true;
-  /// null finché non sappiamo il profilo; staff non-admin non può vedere «Tutti».
-  bool? _isAdmin;
+  /// true = solo appuntamenti assegnati a me; false = calendario generale (default per staff e admin).
+  bool _onlyMe = false;
   late DateTime _month; // primo del mese
   late DateTime _weekStart; // lunedì della settimana
   late DateTime _sel;
@@ -45,17 +43,6 @@ class _StaffCalendarState extends State<StaffCalendar> {
     _month = DateTime(n.year, n.month);
     _sel = DateTime(n.year, n.month, n.day);
     _weekStart = _mondayOf(_sel);
-    staffAuth.profile().then((e) {
-      if (!mounted) return;
-      final admin = e?.isAdmin == true;
-      setState(() {
-        _isAdmin = admin;
-        // Admin: default «Tutti». Staff: sempre «I miei», niente scelta.
-        _onlyMe = !admin;
-      });
-    }).catchError((_) {
-      if (mounted) setState(() { _isAdmin = false; _onlyMe = true; });
-    });
   }
 
   DateTime _mondayOf(DateTime d) {
@@ -143,12 +130,10 @@ class _StaffCalendarState extends State<StaffCalendar> {
             builder: (context, snap) {
               if (snap.hasError) return Center(child: Text('Errore: ${snap.error}'));
               final uid = FirebaseAuth.instance.currentUser?.uid;
-              // Staff ordinario: forzato su «I miei». Admin: rispetta il selettore.
-              final forceMine = _isAdmin != true;
-              final mineOnly = forceMine || _onlyMe;
-              final all = (snap.data ?? const <Appointment>[]).where((a) => !mineOnly || (uid != null && a.employeeId == uid)).toList();
+              // Calendario generico per staff e admin; «I miei» è solo un filtro opzionale.
+              final all = (snap.data ?? const <Appointment>[]).where((a) => !_onlyMe || (uid != null && a.employeeId == uid)).toList();
               return Column(children: [
-                if (_isAdmin == true) Padding(
+                Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     const Text('Vista calendario', style: TextStyle(fontSize: 12, color: Colors.black54)),
@@ -156,16 +141,13 @@ class _StaffCalendarState extends State<StaffCalendar> {
                     SegmentedButton<bool>(
                       showSelectedIcon: false,
                       segments: const [
-                        ButtonSegment(value: true, label: Text('I miei'), icon: Icon(Icons.person_outline)),
                         ButtonSegment(value: false, label: Text('Tutti'), icon: Icon(Icons.groups_outlined)),
+                        ButtonSegment(value: true, label: Text('I miei'), icon: Icon(Icons.person_outline)),
                       ],
                       selected: {_onlyMe},
                       onSelectionChanged: (v) => setState(() => _onlyMe = v.first),
                     ),
                   ]),
-                ) else if (_isAdmin == false) const Padding(
-                  padding: EdgeInsets.fromLTRB(12, 8, 12, 2),
-                  child: Text('Mostra solo i servizi assegnati a te.', style: TextStyle(fontSize: 12, color: Colors.black54)),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
