@@ -32,4 +32,17 @@ void main() {
     expect(removal.duration, const Duration(hours: 1));
     expect(removal.usesDevice, isFalse);
   });
+
+  test('persona impegnata 15 min prima e 15 dopo l\'applicazione', () {
+    final start = DateTime(2026, 11, 24, 10, 30);
+    final end = start.add(holter.duration);
+    final (from, to) = HolterFollowUp.personWindowFor(holter, start, end);
+    expect(from, DateTime(2026, 11, 24, 10, 15));
+    expect(to, DateTime(2026, 11, 24, 11, 15));
+
+    final removal = HolterFollowUp.removalService(holter);
+    final rStart = HolterFollowUp.removalStart(start);
+    final rEnd = HolterFollowUp.removalEnd(start);
+    expect(HolterFollowUp.personWindowFor(removal, rStart, rEnd), (rStart, rEnd));
+  });
 }

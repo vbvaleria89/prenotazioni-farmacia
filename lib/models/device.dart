@@ -134,6 +134,10 @@ class Device {
   static const holterPressorioId = 'holter-pressorio';
   static const holterDefaultHours = 24;
   static const holterDefaultQty = 1;
+  /// Un pezzo in più rispetto a quelli di proprietà: si può prenotare, ma serve fittarlo.
+  static const rentalOverflowSlots = 1;
+
+  static bool allowsRental(String id) => id == holterId || id == holterPressorioId;
 
   factory Device.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? {};
@@ -183,6 +187,18 @@ class Device {
   static int quantityOf(String id) {
     final q = registry[id]?.quantita ?? ((id == holterId || id == holterPressorioId) ? holterDefaultQty : 1);
     return q < 1 ? 1 : q;
+  }
+
+  /// Pezzi prenotabili: proprietà + eventuale pezzo da fittare (solo Holter).
+  static int bookableQuantityOf(String id) {
+    final owned = quantityOf(id);
+    return allowsRental(id) ? owned + rentalOverflowSlots : owned;
+  }
+
+  /// True se l'occupazione inclusa questa prenotazione supera i pezzi di proprietà.
+  static bool needsRental({required String deviceId, required int overlappingIncludingSelf}) {
+    if (!allowsRental(deviceId)) return false;
+    return overlappingIncludingSelf > quantityOf(deviceId);
   }
 
   static List<Device> get ordered =>

@@ -421,7 +421,8 @@ class BookingService extends ChangeNotifier {
     return all.where((f) => canDo(s, f.employeeId, service.id)).toList();
   }
 
-  /// (blockId, start, end, status, employeeId) dai blocchi giornalieri.
+  /// (blockId, personStart, personEnd, status, employeeId) dai blocchi giornalieri.
+  /// Usa `personStart`/`personEnd` se presenti (cuscinetto Holter), altrimenti start/end stanza.
   List<(String, DateTime, DateTime, String, String?)> _empBlocksOf(Map<String, dynamic>? data) {
     final raw = data?['blocks'];
     if (raw is! Map) return const [];
@@ -429,21 +430,32 @@ class BookingService extends ChangeNotifier {
     raw.forEach((id, v) {
       if (v is! Map || v['start'] is! Timestamp || v['end'] is! Timestamp) return;
       final e = v['employeeId'];
-      out.add((id.toString(), (v['start'] as Timestamp).toDate(), (v['end'] as Timestamp).toDate(), (v['status'] ?? 'inAttesa').toString(), e is String && e.isNotEmpty ? e : null));
+      final start = v['personStart'] is Timestamp ? (v['personStart'] as Timestamp).toDate() : (v['start'] as Timestamp).toDate();
+      final end = v['personEnd'] is Timestamp ? (v['personEnd'] as Timestamp).toDate() : (v['end'] as Timestamp).toDate();
+      out.add((id.toString(), start, end, (v['status'] ?? 'inAttesa').toString(), e is String && e.isNotEmpty ? e : null));
     });
     return out;
   }
+
+  bool _appointmentPersonHits(Appointment a, DateTime s, DateTime e) {
+    final (aStart, aEnd) = HolterFollowUp.personWindowFor(a.service, a.start, a.end, isRimozione: a.isRimozione);
+    return aStart.isBefore(e) && s.isBefore(aEnd);
+  }
+
   bool _personBusy(String emp, DateTime s, DateTime e, List<(String, DateTime, DateTime, String, String?)> eb, List<Appointment> appts, {String? excludeId}) =>
       eb.any((b) => b.$1 != excludeId && b.$5 == emp && _blocksRoomStatus(b.$4) && _hits(s, e, b.$2, b.$3))
-      || appts.any((a) => a.id != excludeId && a.blocksRoom && a.employeeId == emp && a.overlaps(s, e));
+      || appts.any((a) => a.id != excludeId && a.blocksRoom && a.employeeId == emp && _appointmentPersonHits(a, s, e));
 
-  /// Persone con fascia che copre [s,e], abilitate al servizio e senza altre prenotazioni sovrapposte.
-  List<(String, String)> _freePeople(List<Fascia> fasce, DateTime s, DateTime e, List<(String, DateTime, DateTime, String, String?)> eb, List<Appointment> appts, {String? excludeId}) {
+  /// Persone con fascia che copre [s,e], abilitate al servizio e senza altre prenotazioni
+  /// sovrapposte sulla finestra persona ([personFrom, personTo], default = [s,e]).
+  List<(String, String)> _freePeople(List<Fascia> fasce, DateTime s, DateTime e, List<(String, DateTime, DateTime, String, String?)> eb, List<Appointment> appts, {String? excludeId, DateTime? personFrom, DateTime? personTo}) {
     final a = s.hour * 60 + s.minute, b = a + e.difference(s).inMinutes;
+    final busyS = personFrom ?? s;
+    final busyE = personTo ?? e;
     final out = <String, String>{};
     for (final f in fasce) {
       if (f.generica || !f.covers(a, b) || out.containsKey(f.employeeId)) continue;
-      if (_personBusy(f.employeeId!, s, e, eb, appts, excludeId: excludeId)) continue;
+      if (_personBusy(f.employeeId!, busyS, busyE, eb, appts, excludeId: excludeId)) continue;
       out[f.employeeId!] = f.chi;
     }
     return [for (final x in out.entries) (x.key, x.value)];
@@ -456,22 +468,24 @@ class BookingService extends ChangeNotifier {
   /// Staff/admin: chi è libero per [service] alle [start] (fascia + servizio + nessun altro appuntamento).
   Future<List<(String, String)>> freeEmployees(ServiceType service, DateTime start, {String? excludeId}) async {
     final end = start.add(service.duration);
+    final (personFrom, personTo) = HolterFollowUp.personWindowFor(service, start, end);
     final f = await _fasceFor(service, start);
     final appts = await _appointmentsOrEmpty(start);
     final eb = _empBlocksOf((await _db.doc('roomDays/${_dayKey(start)}').get()).data());
-    return _freePeople(f, start, end, eb, appts, excludeId: excludeId);
+    return _freePeople(f, start, end, eb, appts, excludeId: excludeId, personFrom: personFrom, personTo: personTo);
   }
 
   /// Sceglie la persona per una prenotazione. [prefer] (scelta banco o dipendente del servizio) se libera;
   /// altrimenti la prima libera; se copre solo una fascia generica → nessuna persona (come prima).
   Future<(String?, String?)> _resolveEmployee(ServiceType service, DateTime s, DateTime e, {String? prefer, String? preferNome, String? excludeId, bool manual = false, bool strict = false}) async {
+    final (personFrom, personTo) = HolterFollowUp.personWindowFor(service, s, e);
     final f = await _fasceFor(service, s);
     final appts = await _appointmentsOrEmpty(s);
     final eb = _empBlocksOf((await _db.doc('roomDays/${_dayKey(s)}').get()).data());
-    final free = _freePeople(f, s, e, eb, appts, excludeId: excludeId);
+    final free = _freePeople(f, s, e, eb, appts, excludeId: excludeId, personFrom: personFrom, personTo: personTo);
     if (prefer != null && prefer.isNotEmpty) {
       for (final p in free) { if (p.$1 == prefer) return (p.$1, p.$2); }
-      final busy = _personBusy(prefer, s, e, eb, appts, excludeId: excludeId);
+      final busy = _personBusy(prefer, personFrom, personTo, eb, appts, excludeId: excludeId);
       if (busy && (strict || manual)) throw StateError('${preferNome ?? 'La persona scelta'} ha già una prenotazione in questo orario');
       if (!busy && (manual || strict)) return (prefer, preferNome);
     }
@@ -511,14 +525,25 @@ class BookingService extends ChangeNotifier {
 
   bool _blocksRoomStatus(String status) => status == AppointmentStatus.inAttesa.name || status == AppointmentStatus.confermato.name;
 
-  Map<String, dynamic> _blockMap(DateTime start, DateTime end, String status, int roomId, [String? employeeId]) => {
-        if (employeeId != null && employeeId.isNotEmpty) 'employeeId': employeeId,
-        'start': Timestamp.fromDate(start),
-        'end': Timestamp.fromDate(end),
-        'status': status,
-        'roomId': roomId,
-        'roomName': Room.registry[roomId]?.nome,
-      };
+  Map<String, dynamic> _blockMap(DateTime start, DateTime end, String status, int roomId, [String? employeeId, ServiceType? personBufferFor]) {
+    final out = <String, dynamic>{
+      if (employeeId != null && employeeId.isNotEmpty) 'employeeId': employeeId,
+      'start': Timestamp.fromDate(start),
+      'end': Timestamp.fromDate(end),
+      'status': status,
+      'roomId': roomId,
+      'roomName': Room.registry[roomId]?.nome,
+    };
+    if (personBufferFor != null &&
+        HolterFollowUp.applies(personBufferFor) &&
+        employeeId != null &&
+        employeeId.isNotEmpty) {
+      final (ps, pe) = HolterFollowUp.personBusyWindow(start, end);
+      out['personStart'] = Timestamp.fromDate(ps);
+      out['personEnd'] = Timestamp.fromDate(pe);
+    }
+    return out;
+  }
 
   Future<List<(String, DateTime, DateTime, String, int)>> _blocks(DateTime day) async =>
       _blocksOf(await _roomDayData(day));
@@ -536,15 +561,29 @@ class BookingService extends ChangeNotifier {
       var changed = false;
       for (final a in appts) {
         final cur = blocks[a.id];
+        final bufferFor = a.isRimozione ? null : a.service;
         if (cur is Map) {
-          // Migrazione soft: aggiungi roomId ai blocchi vecchi.
-          if (cur['roomId'] == null || (cur['employeeId'] == null && (a.employeeId ?? '').isNotEmpty)) {
-            blocks[a.id] = {...Map<String, dynamic>.from(cur), 'roomId': a.roomId, if ((a.employeeId ?? '').isNotEmpty) 'employeeId': a.employeeId};
+          final needsRoom = cur['roomId'] == null;
+          final needsEmp = cur['employeeId'] == null && (a.employeeId ?? '').isNotEmpty;
+          final needsPad = !a.isRimozione &&
+              HolterFollowUp.applies(a.service) &&
+              (a.employeeId ?? '').isNotEmpty &&
+              (cur['personStart'] == null || cur['personEnd'] == null);
+          if (needsRoom || needsEmp || needsPad) {
+            final next = Map<String, dynamic>.from(cur);
+            next['roomId'] = a.roomId;
+            if ((a.employeeId ?? '').isNotEmpty) next['employeeId'] = a.employeeId;
+            if (needsPad) {
+              final (ps, pe) = HolterFollowUp.personBusyWindow(a.start, a.end);
+              next['personStart'] = Timestamp.fromDate(ps);
+              next['personEnd'] = Timestamp.fromDate(pe);
+            }
+            blocks[a.id] = next;
             changed = true;
           }
           continue;
         }
-        blocks[a.id] = _blockMap(a.start, a.end, a.status.name, a.roomId, a.employeeId);
+        blocks[a.id] = _blockMap(a.start, a.end, a.status.name, a.roomId, a.employeeId, bufferFor);
         changed = true;
       }
       if (changed) tx.set(ref, {'blocks': blocks, 'touched': FieldValue.serverTimestamp()}, SetOptions(merge: true));
@@ -719,7 +758,51 @@ class BookingService extends ChangeNotifier {
       holds: holds,
       excludeId: excludeId,
     );
-    return isDeviceQuantityFree(quantity: Device.quantityOf(service.deviceId), overlapping: n);
+    return isDeviceQuantityFree(quantity: Device.bookableQuantityOf(service.deviceId), overlapping: n);
+  }
+
+  /// Serve un pezzo da fittare (oltre i pezzi di proprietà) per questa prenotazione.
+  bool _deviceNeedsRental(ServiceType service, DateTime start, Iterable<DeviceHold> holds, {String? excludeId}) {
+    if (!service.usesDevice || !Device.allowsRental(service.deviceId)) return false;
+    final n = countOverlappingDeviceHolds(
+      deviceId: service.deviceId,
+      windowStart: start,
+      windowEnd: _deviceWindowEnd(service, start),
+      holds: holds,
+      excludeId: excludeId,
+    );
+    return Device.needsRental(deviceId: service.deviceId, overlappingIncludingSelf: n + 1);
+  }
+
+  DocumentReference<Map<String, dynamic>> _noleggioRef(String appointmentId) =>
+      _db.doc('notifications/noleggio_$appointmentId');
+
+  void _writeNoleggio(Transaction tx, String appointmentId, ServiceType service, DateTime start, String customerName) {
+    tx.set(_noleggioRef(appointmentId), {
+      'appointmentId': appointmentId,
+      'serviceName': service.name,
+      'customerName': customerName,
+      'start': Timestamp.fromDate(start),
+      'createdAt': FieldValue.serverTimestamp(),
+      'readBy': <String, dynamic>{},
+      'type': 'noleggio',
+    });
+  }
+
+  void _syncNoleggioNotification(
+    Transaction tx, {
+    required DocumentSnapshot<Map<String, dynamic>> snap,
+    required bool needs,
+    required String appointmentId,
+    required ServiceType service,
+    required DateTime start,
+    required String customerName,
+  }) {
+    if (needs) {
+      _writeNoleggio(tx, appointmentId, service, start, customerName);
+    } else if (snap.exists) {
+      tx.delete(snap.reference);
+    }
   }
 
   /// Primo inizio libero >= [requested]: fine dell'occupazione in conflitto, poi (se esistono) il primo slot in fascia.
@@ -732,7 +815,7 @@ class BookingService extends ChangeNotifier {
     final t = nextFreeDeviceStart(
       deviceId: service.deviceId,
       holdHours: _deviceWindowHours(service, requested),
-      quantity: Device.quantityOf(service.deviceId),
+      quantity: Device.bookableQuantityOf(service.deviceId),
       requested: requested,
       holds: holds,
       excludeId: excludeId,
@@ -995,7 +1078,8 @@ class BookingService extends ChangeNotifier {
     }
     bool personOk(DateTime t) {
       final e = t.add(service.duration);
-      return _genericCovers(fl, t, e) || _freePeople(fl, t, e, eb, appts, excludeId: excludeId).isNotEmpty;
+      final (ps, pe) = HolterFollowUp.personWindowFor(service, t, e);
+      return _genericCovers(fl, t, e) || _freePeople(fl, t, e, eb, appts, excludeId: excludeId, personFrom: ps, personTo: pe).isNotEmpty;
     }
     final d = _d0(day);
     final now = DateTime.now();
@@ -1013,7 +1097,11 @@ class BookingService extends ChangeNotifier {
     }
     final slots = out.toList()..sort();
     final people = <DateTime, List<(String, String)>>{
-      for (final t in slots) t: _freePeople(fl, t, t.add(service.duration), eb, appts, excludeId: excludeId),
+      for (final t in slots) t: () {
+        final e = t.add(service.duration);
+        final (ps, pe) = HolterFollowUp.personWindowFor(service, t, e);
+        return _freePeople(fl, t, e, eb, appts, excludeId: excludeId, personFrom: ps, personTo: pe);
+      }(),
     };
     _slotsCache[cacheKey] = (slots, people);
     lastSlotQueryCount = _slotQueries;
@@ -1103,7 +1191,8 @@ class BookingService extends ChangeNotifier {
       final removalSnap = removalLock == null ? null : await tx.get(removalLock);
       final deviceSnaps = service.usesDevice ? await _txDeviceDaySnaps(tx, deviceDays) : const <DocumentSnapshot<Map<String, dynamic>>>[];
       final existing = _blocksOf(lockSnap.data());
-      if (empId != null && _personBusy(empId, start, end, _empBlocksOf(lockSnap.data()), const [])) {
+      final (personFrom, personTo) = HolterFollowUp.personWindowFor(service, start, end);
+      if (empId != null && _personBusy(empId, personFrom, personTo, _empBlocksOf(lockSnap.data()), const [])) {
         throw StateError('${empNome ?? 'La persona'} ha già una prenotazione in questo orario');
       }
       // Ricalcola stanza nella transazione (race): preferisci quella già scelta se ancora libera.
@@ -1129,11 +1218,13 @@ class BookingService extends ChangeNotifier {
           throw StateError('Il ${removalStart.day}/${removalStart.month} alle ${_hhmm(removalStart)} la stanza è occupata: serve un\'ora per la rimozione dell\'Holter');
         }
       }
-      if (service.usesDevice) _assertDeviceFreeTx(service, start, _holdsFromSnaps(deviceSnaps));
+      final holdsNow = _holdsFromSnaps(deviceSnaps);
+      if (service.usesDevice) _assertDeviceFreeTx(service, start, holdsNow);
+      final needsRental = service.usesDevice && _deviceNeedsRental(service, start, holdsNow);
       final nextBlocks = <String, dynamic>{};
       final current = lockSnap.data()?['blocks'];
       if (current is Map) current.forEach((key, value) => nextBlocks[key.toString()] = value);
-      nextBlocks[ref.id] = _blockMap(start, end, AppointmentStatus.inAttesa.name, chosen, empId);
+      nextBlocks[ref.id] = _blockMap(start, end, AppointmentStatus.inAttesa.name, chosen, empId, service);
       a = Appointment(id: ref.id, service: service, start: start, customerName: name, phone: phone, email: mail, codiceFiscale: cf,
           clienteUid: clienteUid, createdBy: _auth.currentUser?.uid, esenzione: esenzione, ricettaNumero: ricettaNumero, ricettaNote: ricettaNote, ricettaFoto: ricettaFotoB64 != null, pagato: paid, metodoPagamento: paid ? metodo : null, employeeId: empId, employeeNome: empNome, roomId: chosen, deviceId: devId, deviceHoldHours: devHours, rimozioneId: removalRef?.id);
       tx.set(lock, {'touched': FieldValue.serverTimestamp(), 'blocks': nextBlocks}, SetOptions(merge: true));
@@ -1175,6 +1266,7 @@ class BookingService extends ChangeNotifier {
         'createdAt': FieldValue.serverTimestamp(),
         'readBy': <String, dynamic>{},
       });
+      if (needsRental) _writeNoleggio(tx, ref.id, service, start, name);
       if (esenzione && ricettaFotoB64 != null) {
         tx.set(_db.doc('ricette/${ref.id}'), {'foto': ricettaFotoB64, 'createdBy': _auth.currentUser?.uid, 'createdAt': FieldValue.serverTimestamp()});
       }
@@ -1292,6 +1384,9 @@ class BookingService extends ChangeNotifier {
     await _appts.doc(a.id).update(upd);
     await _setBlockStatus(a, AppointmentStatus.annullato.name);
     await _setDeviceHoldStatus(a, AppointmentStatus.annullato.name);
+    try {
+      await _noleggioRef(a.id).delete();
+    } catch (_) {}
     unawaited(_syncCalendar(a.id));
     final childId = a.rimozioneId;
     if ((childId ?? '').isNotEmpty) {
@@ -1361,8 +1456,10 @@ class BookingService extends ChangeNotifier {
       final deviceSnaps = (a.usesDevice || service.usesDevice)
           ? await _txDeviceDaySnaps(tx, [...oldDeviceDays, ...newDeviceDays])
           : const <DocumentSnapshot<Map<String, dynamic>>>[];
+      final noleggioSnap = await tx.get(_noleggioRef(a.id));
       final existing = _blocksOf(newSnap.data()).where((b) => b.$1 != a.id).toList();
-      if (empId != null && _personBusy(empId, start, end, _empBlocksOf(newSnap.data()), const [], excludeId: a.id)) {
+      final (personFrom, personTo) = HolterFollowUp.personWindowFor(service, start, end, isRimozione: a.isRimozione);
+      if (empId != null && _personBusy(empId, personFrom, personTo, _empBlocksOf(newSnap.data()), const [], excludeId: a.id)) {
         throw StateError('${empNome ?? 'La persona'} ha già una prenotazione in questo orario');
       }
       final allowed = [a.roomId, ...service.stanzeOrdinate.where((r) => r != a.roomId)];
@@ -1371,12 +1468,14 @@ class BookingService extends ChangeNotifier {
         if (!existing.any((b) => b.$5 == r && _blocksRoomStatus(b.$4) && _hits(start, end, b.$2, b.$3))) { chosen = r; break; }
       }
       if (chosen == null) throw StateError('Nessuna stanza libera in questo orario');
-      if (service.usesDevice) _assertDeviceFreeTx(service, start, _holdsFromSnaps(deviceSnaps), excludeId: a.id);
+      final holdsNow = _holdsFromSnaps(deviceSnaps);
+      if (service.usesDevice) _assertDeviceFreeTx(service, start, holdsNow, excludeId: a.id);
+      final needsRental = service.usesDevice && _deviceNeedsRental(service, start, holdsNow, excludeId: a.id);
       roomId = chosen;
       final nextNew = <String, dynamic>{};
       final curNew = newSnap.data()?['blocks'];
       if (curNew is Map) curNew.forEach((k, v) => nextNew[k.toString()] = v);
-      nextNew[a.id] = _blockMap(start, end, a.status.name, roomId, empId);
+      nextNew[a.id] = _blockMap(start, end, a.status.name, roomId, empId, service);
       tx.set(newLock, {'touched': FieldValue.serverTimestamp(), 'blocks': nextNew}, SetOptions(merge: true));
       if (dayChanged) {
         final nextOld = <String, dynamic>{};
@@ -1411,6 +1510,15 @@ class BookingService extends ChangeNotifier {
         'riprogrammatoDa': staff ? 'staff' : 'cliente',
         'riprogrammatoAt': FieldValue.serverTimestamp(),
       });
+      _syncNoleggioNotification(
+        tx,
+        snap: noleggioSnap,
+        needs: needsRental,
+        appointmentId: a.id,
+        service: service,
+        start: start,
+        customerName: a.customerName,
+      );
     });
     } on _DeviceBusyInTx {
       throw await _deviceUnavailable(service, start, excludeId: a.id);
@@ -1631,21 +1739,27 @@ class BookingService extends ChangeNotifier {
         newSnap = await tx.get(newLock);
         if (dayChanged) oldSnap = await tx.get(oldLock);
       }
-      final deviceSnaps = deviceHoldChanged
+      final checkRental = Device.allowsRental(service.deviceId) || Device.allowsRental(a.effectiveDeviceId);
+      final deviceSnaps = (deviceHoldChanged || checkRental)
           ? await _txDeviceDaySnaps(tx, [...oldDeviceDays, ...newDeviceDays])
           : const <DocumentSnapshot<Map<String, dynamic>>>[];
+      final noleggioSnap = await tx.get(_noleggioRef(a.id));
+      final holdsNow = _holdsFromSnaps(deviceSnaps);
       if (newUsesDevice && deviceHoldChanged) {
-        _assertDeviceFreeTx(service, start, _holdsFromSnaps(deviceSnaps), excludeId: a.id);
+        _assertDeviceFreeTx(service, start, holdsNow, excludeId: a.id);
       }
+      final needsRental = newUsesDevice && _deviceNeedsRental(service, start, holdsNow, excludeId: a.id);
+      final (personFrom, personTo) = HolterFollowUp.personWindowFor(service, start, end, isRimozione: a.isRimozione);
+      final bufferFor = a.isRimozione ? null : service;
 
-      if (empId != null && a.blocksRoom && _personBusy(empId, start, end, _empBlocksOf(newSnap?.data()), const [], excludeId: a.id)) {
+      if (empId != null && a.blocksRoom && _personBusy(empId, personFrom, personTo, _empBlocksOf(newSnap?.data()), const [], excludeId: a.id)) {
         throw StateError('${empNome ?? 'La persona'} ha già una prenotazione in questo orario');
       }
       if (personChanged && !scheduleChanged && a.blocksRoom) {
         final next = <String, dynamic>{};
         final cur = newSnap!.data()?['blocks'];
         if (cur is Map) cur.forEach((k, v) => next[k.toString()] = v);
-        next[a.id] = _blockMap(start, end, a.status.name, roomId, empId);
+        next[a.id] = _blockMap(start, end, a.status.name, roomId, empId, bufferFor);
         tx.set(newLock, {'touched': FieldValue.serverTimestamp(), 'blocks': next}, SetOptions(merge: true));
       }
       if (scheduleChanged && a.blocksRoom) {
@@ -1667,7 +1781,7 @@ class BookingService extends ChangeNotifier {
         final nextNew = <String, dynamic>{};
         final curNew = newSnap.data()?['blocks'];
         if (curNew is Map) curNew.forEach((k, v) => nextNew[k.toString()] = v);
-        nextNew[a.id] = _blockMap(start, end, a.status.name, roomId, empId);
+        nextNew[a.id] = _blockMap(start, end, a.status.name, roomId, empId, bufferFor);
         tx.set(newLock, {'touched': FieldValue.serverTimestamp(), 'blocks': nextNew}, SetOptions(merge: true));
         if (dayChanged) {
           final nextOld = <String, dynamic>{};
@@ -1723,6 +1837,15 @@ class BookingService extends ChangeNotifier {
       }
       tx.update(_appts.doc(a.id), upd);
       if (personChanged && (empId ?? '').isNotEmpty) _writeAssignment(tx, assignment, a.id, service, start, empId!);
+      _syncNoleggioNotification(
+        tx,
+        snap: noleggioSnap,
+        needs: needsRental,
+        appointmentId: a.id,
+        service: service,
+        start: start,
+        customerName: nome,
+      );
 
       if (customerDoc?.exists == true && corrections.isNotEmpty) {
         tx.update(customer!, {...corrections, 'updatedAt': FieldValue.serverTimestamp()});
@@ -2104,7 +2227,7 @@ class StaffNotification {
   final String id, appointmentId, serviceName, customerName;
   final DateTime? start, createdAt;
   final Map<String, dynamic> readBy;
-  /// `prenotazione` (default) | `rimborso`.
+  /// `prenotazione` (default) | `rimborso` | `assegnazione` | `noleggio`.
   final String kind;
   final String? targetEmployeeId;
   final String? phone;
@@ -2115,6 +2238,7 @@ class StaffNotification {
   bool readByUid(String? uid) => uid != null && readBy[uid] == true;
   bool get isAssegnazione => kind == 'assegnazione';
   bool get isRimborso => kind == 'rimborso';
+  bool get isNoleggio => kind == 'noleggio';
   factory StaffNotification.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? {};
     DateTime? t(dynamic v) => v is Timestamp ? v.toDate() : null;

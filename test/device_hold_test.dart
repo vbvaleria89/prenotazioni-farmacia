@@ -73,6 +73,28 @@ void main() {
     expect(isDeviceQuantityFree(quantity: 1, overlapping: n), isFalse);
   });
 
+  test('Holter: pezzo di proprietà + 1 da fittare; il terzo è bloccato', () {
+    Device.registry[Device.holterId] = const Device(id: Device.holterId, nome: 'Holter cardiaco', quantita: 1);
+    expect(Device.bookableQuantityOf(Device.holterId), 2);
+    expect(Device.needsRental(deviceId: Device.holterId, overlappingIncludingSelf: 1), isFalse);
+    expect(Device.needsRental(deviceId: Device.holterId, overlappingIncludingSelf: 2), isTrue);
+
+    final second = DeviceHold(
+      appointmentId: 'h2',
+      deviceId: Device.holterId,
+      start: booked,
+      holdEnd: booked.add(const Duration(hours: 24)),
+    );
+    final n = countOverlappingDeviceHolds(
+      deviceId: Device.holterId,
+      windowStart: booked,
+      windowEnd: booked.add(const Duration(hours: 24)),
+      holds: [hold, second],
+    );
+    expect(isDeviceQuantityFree(quantity: Device.bookableQuantityOf(Device.holterId), overlapping: n), isFalse);
+    expect(isDeviceQuantityFree(quantity: Device.bookableQuantityOf(Device.holterId), overlapping: 1), isTrue);
+  });
+
   test('annullata non occupa; excludeId ignora se stessa', () {
     final cancelled = DeviceHold(
       appointmentId: 'h2',

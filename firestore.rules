@@ -149,6 +149,39 @@ service cloud.firestore {
         && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() < 30))
         && (!('importo' in request.resource.data) || request.resource.data.importo is number)
         && (!('metodoPagamento' in request.resource.data) || (request.resource.data.metodoPagamento is string && request.resource.data.metodoPagamento.size() < 20));
+      // Secondo Holter: avviso che bisogna fittare l'apparecchio per quella data.
+      function validNoleggio(data) {
+        let apptPath = /databases/$(db)/documents/appointments/$(data.appointmentId);
+        let after = getAfter(apptPath).data;
+        return data.keys().hasOnly(['appointmentId', 'serviceName', 'customerName', 'start', 'createdAt', 'readBy', 'type'])
+          && data.appointmentId is string && data.appointmentId.size() > 0 && data.appointmentId.size() < 129
+          && data.type == 'noleggio'
+          && data.serviceName is string && data.serviceName.size() < 120
+          && data.customerName is string && data.customerName.size() < 100
+          && data.start is timestamp
+          && data.createdAt == request.time
+          && data.readBy is map && data.readBy.size() == 0
+          && existsAfter(apptPath)
+          && after.status != 'annullato'
+          && data.serviceName == after.servizioNome
+          && data.customerName == after.clienteNome
+          && data.start == after.start
+          && (isActiveEmployee()
+              || after.get('createdBy', '') == request.auth.uid
+              || after.get('clienteUid', '') == request.auth.uid);
+      }
+      allow create: if signedIn()
+        && id.matches('^noleggio_.+')
+        && request.resource.data.appointmentId is string
+        && id == ('noleggio_' + request.resource.data.appointmentId)
+        && validNoleggio(request.resource.data);
+      allow update: if signedIn()
+        && id.matches('^noleggio_.+')
+        && resource.data.get('type', '') == 'noleggio'
+        && request.resource.data.appointmentId is string
+        && id == ('noleggio_' + request.resource.data.appointmentId)
+        && validNoleggio(request.resource.data)
+        && request.resource.data.appointmentId == resource.data.appointmentId;
       allow update: if isEmployee()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
         && request.resource.data.readBy.diff(resource.data.readBy).affectedKeys().hasOnly([request.auth.uid])
@@ -160,7 +193,16 @@ service cloud.firestore {
         && request.resource.data.serviceName is string && request.resource.data.serviceName.size() < 120
         && request.resource.data.customerName is string && request.resource.data.customerName.size() < 100
         && request.resource.data.start is timestamp;
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || (signedIn()
+            && id.matches('^noleggio_.+')
+            && resource.data.get('type', '') == 'noleggio'
+            && resource.data.appointmentId is string
+            && id == ('noleggio_' + resource.data.appointmentId)
+            && (isActiveEmployee()
+                || (exists(/databases/$(db)/documents/appointments/$(resource.data.appointmentId))
+                    && (get(/databases/$(db)/documents/appointments/$(resource.data.appointmentId)).data.get('createdBy', '') == request.auth.uid
+                        || get(/databases/$(db)/documents/appointments/$(resource.data.appointmentId)).data.get('clienteUid', '') == request.auth.uid))));
     }
     // Recall: esito, note e prossimo controllo. Solo dipendenti attivi. Il cliente non legge.
     match /recalls/{id} {
