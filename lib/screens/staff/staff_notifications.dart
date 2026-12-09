@@ -136,12 +136,28 @@ class StaffNotificationsPage extends StatelessWidget {
                   icon: const Icon(Icons.done_all), label: const Text('Segna tutte come lette'))),
                 for (final x in list)
                   if (!x.isRimborso) Card(
-                    color: x.readByUid(uid) ? null : Brand.green.withValues(alpha: 0.08),
+                    color: x.readByUid(uid) ? null : (x.isNoleggio ? const Color(0xFFB45309).withValues(alpha: 0.10) : Brand.green.withValues(alpha: 0.08)),
                     child: ListTile(
-                      leading: Icon(x.readByUid(uid) ? Icons.notifications_none : Icons.notifications_active, color: x.readByUid(uid) ? Colors.black38 : Brand.green),
-                      title: Text(x.isAssegnazione ? 'Ti è stato assegnato: ${x.serviceName}' : '${x.serviceName} · ${x.customerName}', style: TextStyle(fontWeight: x.readByUid(uid) ? FontWeight.w500 : FontWeight.w800)),
-                      subtitle: Text('Appuntamento: ${_fmt(x.start)}${x.createdAt != null ? '\nRicevuta: ${_fmt(x.createdAt)}' : ''}'),
-                      isThreeLine: x.createdAt != null,
+                      leading: Icon(
+                        x.isNoleggio
+                            ? Icons.precision_manufacturing_outlined
+                            : (x.readByUid(uid) ? Icons.notifications_none : Icons.notifications_active),
+                        color: x.isNoleggio
+                            ? const Color(0xFFB45309)
+                            : (x.readByUid(uid) ? Colors.black38 : Brand.green),
+                      ),
+                      title: Text(
+                        x.isNoleggio
+                            ? 'Da fittare: ${x.serviceName} · ${x.customerName}'
+                            : (x.isAssegnazione ? 'Ti è stato assegnato: ${x.serviceName}' : '${x.serviceName} · ${x.customerName}'),
+                        style: TextStyle(fontWeight: x.readByUid(uid) ? FontWeight.w500 : FontWeight.w800),
+                      ),
+                      subtitle: Text(
+                        x.isNoleggio
+                            ? 'Serve fittare l\'apparecchio per ${_fmt(x.start)}${x.createdAt != null ? '\nRicevuta: ${_fmt(x.createdAt)}' : ''}'
+                            : 'Appuntamento: ${_fmt(x.start)}${x.createdAt != null ? '\nRicevuta: ${_fmt(x.createdAt)}' : ''}',
+                      ),
+                      isThreeLine: x.createdAt != null || x.isNoleggio,
                       onTap: x.readByUid(uid) ? null : () => bookingService.markNotificationRead(x.id),
                     ),
                   ),

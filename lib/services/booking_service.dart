@@ -719,7 +719,51 @@ class BookingService extends ChangeNotifier {
       holds: holds,
       excludeId: excludeId,
     );
-    return isDeviceQuantityFree(quantity: Device.quantityOf(service.deviceId), overlapping: n);
+    return isDeviceQuantityFree(quantity: Device.bookableQuantityOf(service.deviceId), overlapping: n);
+  }
+
+  /// Serve un pezzo da fittare (oltre i pezzi di proprietà) per questa prenotazione.
+  bool _deviceNeedsRental(ServiceType service, DateTime start, Iterable<DeviceHold> holds, {String? excludeId}) {
+    if (!service.usesDevice || !Device.allowsRental(service.deviceId)) return false;
+    final n = countOverlappingDeviceHolds(
+      deviceId: service.deviceId,
+      windowStart: start,
+      windowEnd: _deviceWindowEnd(service, start),
+      holds: holds,
+      excludeId: excludeId,
+    );
+    return Device.needsRental(deviceId: service.deviceId, overlappingIncludingSelf: n + 1);
+  }
+
+  DocumentReference<Map<String, dynamic>> _noleggioRef(String appointmentId) =>
+      _db.doc('notifications/noleggio_$appointmentId');
+
+  void _writeNoleggio(Transaction tx, String appointmentId, ServiceType service, DateTime start, String customerName) {
+    tx.set(_noleggioRef(appointmentId), {
+      'appointmentId': appointmentId,
+      'serviceName': service.name,
+      'customerName': customerName,
+      'start': Timestamp.fromDate(start),
+      'createdAt': FieldValue.serverTimestamp(),
+      'readBy': <String, dynamic>{},
+      'type': 'noleggio',
+    });
+  }
+
+  void _syncNoleggioNotification(
+    Transaction tx, {
+    required DocumentSnapshot<Map<String, dynamic>> snap,
+    required bool needs,
+    required String appointmentId,
+    required ServiceType service,
+    required DateTime start,
+    required String customerName,
+  }) {
+    if (needs) {
+      _writeNoleggio(tx, appointmentId, service, start, customerName);
+    } else if (snap.exists) {
+      tx.delete(snap.reference);
+    }
   }
 
   /// Primo inizio libero >= [requested]: fine dell'occupazione in conflitto, poi (se esistono) il primo slot in fascia.
@@ -732,7 +776,7 @@ class BookingService extends ChangeNotifier {
     final t = nextFreeDeviceStart(
       deviceId: service.deviceId,
       holdHours: _deviceWindowHours(service, requested),
-      quantity: Device.quantityOf(service.deviceId),
+      quantity: Device.bookableQuantityOf(service.deviceId),
       requested: requested,
       holds: holds,
       excludeId: excludeId,
@@ -1129,7 +1173,9 @@ class BookingService extends ChangeNotifier {
           throw StateError('Il ${removalStart.day}/${removalStart.month} alle ${_hhmm(removalStart)} la stanza è occupata: serve un\'ora per la rimozione dell\'Holter');
         }
       }
-      if (service.usesDevice) _assertDeviceFreeTx(service, start, _holdsFromSnaps(deviceSnaps));
+      final holdsNow = _holdsFromSnaps(deviceSnaps);
+      if (service.usesDevice) _assertDeviceFreeTx(service, start, holdsNow);
+      final needsRental = service.usesDevice && _deviceNeedsRental(service, start, holdsNow);
       final nextBlocks = <String, dynamic>{};
       final current = lockSnap.data()?['blocks'];
       if (current is Map) current.forEach((key, value) => nextBlocks[key.toString()] = value);
@@ -1175,6 +1221,7 @@ class BookingService extends ChangeNotifier {
         'createdAt': FieldValue.serverTimestamp(),
         'readBy': <String, dynamic>{},
       });
+      if (needsRental) _writeNoleggio(tx, ref.id, service, start, name);
       if (esenzione && ricettaFotoB64 != null) {
         tx.set(_db.doc('ricette/${ref.id}'), {'foto': ricettaFotoB64, 'createdBy': _auth.currentUser?.uid, 'createdAt': FieldValue.serverTimestamp()});
       }
@@ -1292,6 +1339,9 @@ class BookingService extends ChangeNotifier {
     await _appts.doc(a.id).update(upd);
     await _setBlockStatus(a, AppointmentStatus.annullato.name);
     await _setDeviceHoldStatus(a, AppointmentStatus.annullato.name);
+    try {
+      await _noleggioRef(a.id).delete();
+    } catch (_) {}
     unawaited(_syncCalendar(a.id));
     final childId = a.rimozioneId;
     if ((childId ?? '').isNotEmpty) {
@@ -1361,6 +1411,7 @@ class BookingService extends ChangeNotifier {
       final deviceSnaps = (a.usesDevice || service.usesDevice)
           ? await _txDeviceDaySnaps(tx, [...oldDeviceDays, ...newDeviceDays])
           : const <DocumentSnapshot<Map<String, dynamic>>>[];
+      final noleggioSnap = await tx.get(_noleggioRef(a.id));
       final existing = _blocksOf(newSnap.data()).where((b) => b.$1 != a.id).toList();
       if (empId != null && _personBusy(empId, start, end, _empBlocksOf(newSnap.data()), const [], excludeId: a.id)) {
         throw StateError('${empNome ?? 'La persona'} ha già una prenotazione in questo orario');
@@ -1371,7 +1422,9 @@ class BookingService extends ChangeNotifier {
         if (!existing.any((b) => b.$5 == r && _blocksRoomStatus(b.$4) && _hits(start, end, b.$2, b.$3))) { chosen = r; break; }
       }
       if (chosen == null) throw StateError('Nessuna stanza libera in questo orario');
-      if (service.usesDevice) _assertDeviceFreeTx(service, start, _holdsFromSnaps(deviceSnaps), excludeId: a.id);
+      final holdsNow = _holdsFromSnaps(deviceSnaps);
+      if (service.usesDevice) _assertDeviceFreeTx(service, start, holdsNow, excludeId: a.id);
+      final needsRental = service.usesDevice && _deviceNeedsRental(service, start, holdsNow, excludeId: a.id);
       roomId = chosen;
       final nextNew = <String, dynamic>{};
       final curNew = newSnap.data()?['blocks'];
@@ -1411,6 +1464,15 @@ class BookingService extends ChangeNotifier {
         'riprogrammatoDa': staff ? 'staff' : 'cliente',
         'riprogrammatoAt': FieldValue.serverTimestamp(),
       });
+      _syncNoleggioNotification(
+        tx,
+        snap: noleggioSnap,
+        needs: needsRental,
+        appointmentId: a.id,
+        service: service,
+        start: start,
+        customerName: a.customerName,
+      );
     });
     } on _DeviceBusyInTx {
       throw await _deviceUnavailable(service, start, excludeId: a.id);
@@ -1631,12 +1693,16 @@ class BookingService extends ChangeNotifier {
         newSnap = await tx.get(newLock);
         if (dayChanged) oldSnap = await tx.get(oldLock);
       }
-      final deviceSnaps = deviceHoldChanged
+      final checkRental = Device.allowsRental(service.deviceId) || Device.allowsRental(a.effectiveDeviceId);
+      final deviceSnaps = (deviceHoldChanged || checkRental)
           ? await _txDeviceDaySnaps(tx, [...oldDeviceDays, ...newDeviceDays])
           : const <DocumentSnapshot<Map<String, dynamic>>>[];
+      final noleggioSnap = await tx.get(_noleggioRef(a.id));
+      final holdsNow = _holdsFromSnaps(deviceSnaps);
       if (newUsesDevice && deviceHoldChanged) {
-        _assertDeviceFreeTx(service, start, _holdsFromSnaps(deviceSnaps), excludeId: a.id);
+        _assertDeviceFreeTx(service, start, holdsNow, excludeId: a.id);
       }
+      final needsRental = newUsesDevice && _deviceNeedsRental(service, start, holdsNow, excludeId: a.id);
 
       if (empId != null && a.blocksRoom && _personBusy(empId, start, end, _empBlocksOf(newSnap?.data()), const [], excludeId: a.id)) {
         throw StateError('${empNome ?? 'La persona'} ha già una prenotazione in questo orario');
@@ -1723,6 +1789,15 @@ class BookingService extends ChangeNotifier {
       }
       tx.update(_appts.doc(a.id), upd);
       if (personChanged && (empId ?? '').isNotEmpty) _writeAssignment(tx, assignment, a.id, service, start, empId!);
+      _syncNoleggioNotification(
+        tx,
+        snap: noleggioSnap,
+        needs: needsRental,
+        appointmentId: a.id,
+        service: service,
+        start: start,
+        customerName: nome,
+      );
 
       if (customerDoc?.exists == true && corrections.isNotEmpty) {
         tx.update(customer!, {...corrections, 'updatedAt': FieldValue.serverTimestamp()});
@@ -2104,7 +2179,7 @@ class StaffNotification {
   final String id, appointmentId, serviceName, customerName;
   final DateTime? start, createdAt;
   final Map<String, dynamic> readBy;
-  /// `prenotazione` (default) | `rimborso`.
+  /// `prenotazione` (default) | `rimborso` | `assegnazione` | `noleggio`.
   final String kind;
   final String? targetEmployeeId;
   final String? phone;
@@ -2115,6 +2190,7 @@ class StaffNotification {
   bool readByUid(String? uid) => uid != null && readBy[uid] == true;
   bool get isAssegnazione => kind == 'assegnazione';
   bool get isRimborso => kind == 'rimborso';
+  bool get isNoleggio => kind == 'noleggio';
   factory StaffNotification.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? {};
     DateTime? t(dynamic v) => v is Timestamp ? v.toDate() : null;

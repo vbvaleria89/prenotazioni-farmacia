@@ -598,7 +598,7 @@ class _ServiceDialogState extends State<_ServiceDialog> {
                     onSelected: (on) => setState(() => on ? _stanzeSel.add(r.id) : _stanzeSel.remove(r.id))),
             ]),
             const Padding(padding: EdgeInsets.only(top: 12, bottom: 4), child: Text('Apparecchio (opzionale)', style: TextStyle(fontWeight: FontWeight.w600))),
-            const Text('Se il servizio usa uno strumento che resta addosso al paziente, indica nome, pezzi e per quante ore resta occupato. Holter cardiaco e Holter pressorio sono due apparecchi distinti; altri servizi possono condividere lo stesso apparecchio se hanno lo stesso nome.',
+            const Text('Se il servizio usa uno strumento che resta addosso al paziente, indica nome, pezzi di proprietà e per quante ore resta occupato. Holter cardiaco e Holter pressorio sono due apparecchi distinti; con Holter si può prenotare anche un pezzo in più da fittare (notifica a staff/admin). Altri servizi possono condividere lo stesso apparecchio se hanno lo stesso nome.',
                 style: TextStyle(fontSize: 12, color: Colors.black54)),
             TextFormField(controller: _deviceNome, decoration: const InputDecoration(labelText: 'Apparecchio', hintText: 'es. Holter cardiaco')),
             Row(children: [
@@ -730,7 +730,7 @@ class _DevicesSection extends StatelessWidget {
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: nome, decoration: const InputDecoration(labelText: 'Nome', hintText: 'es. Holter cardiaco')),
         TextField(controller: qty, keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Pezzi disponibili', helperText: 'quanti ne ha la farmacia')),
+            decoration: const InputDecoration(labelText: 'Pezzi disponibili', helperText: 'pezzi di proprietà (Holter: +1 prenotabile da fittare)')),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Attivo'), value: attivo, onChanged: (v) => set(() => attivo = v)),
       ]),
       actions: [
