@@ -14,6 +14,7 @@ import '../../models/customer.dart';
 import 'client_account_bar.dart';
 import 'slot_picker.dart';
 import '../../widgets/device_unavailable_dialog.dart';
+import '../../widgets/holter_rental_confirm_dialog.dart';
 
 class BookingConfirm extends StatefulWidget {
   final ServiceType service;
@@ -87,6 +88,10 @@ class _BookingConfirmState extends State<BookingConfirm> {
     if (!_form.currentState!.validate()) return;
     final messenger = ScaffoldMessenger.of(context);
     if (_busy) return;
+    if (widget.fromStaff) {
+      final go = await confirmHolterRentalIfNeeded(context, widget.service, widget.start);
+      if (!go || !mounted) return;
+    }
     setState(() { _busy = true; _loading = 'Salvataggio prenotazione…'; });
     await Future<void>.delayed(const Duration(milliseconds: 16));
     if (!mounted) return;

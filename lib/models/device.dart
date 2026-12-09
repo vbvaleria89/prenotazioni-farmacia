@@ -132,7 +132,7 @@ class Device {
 
   static const holterId = 'holter';
   static const holterPressorioId = 'holter-pressorio';
-  static const holterDefaultHours = 24;
+  static const holterDefaultHours = 23;
   static const holterDefaultQty = 1;
   /// Un pezzo in più rispetto a quelli di proprietà: si può prenotare, ma serve fittarlo.
   static const rentalOverflowSlots = 1;

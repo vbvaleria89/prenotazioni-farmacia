@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../widgets/device_unavailable_dialog.dart';
+import '../../widgets/holter_rental_confirm_dialog.dart';
 import '../../app.dart';
 import '../../models/appointment.dart';
 import '../../models/codice_fiscale.dart';
@@ -136,6 +137,10 @@ class _EditBookingPageState extends State<EditBookingPage> {
     if (!widget.customerOnly && _start == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Scegli un orario')));
       return;
+    }
+    if (!widget.customerOnly) {
+      final go = await confirmHolterRentalIfNeeded(context, _service, _start!, excludeId: a.id);
+      if (!go || !mounted) return;
     }
     setState(() => _busy = true);
     final m = ScaffoldMessenger.of(context);
