@@ -154,10 +154,10 @@ class StaffNotificationsPage extends StatelessWidget {
                       ),
                       subtitle: Text(
                         x.isNoleggio
-                            ? 'Serve fittare l\'apparecchio per ${_fmt(x.start)}${x.createdAt != null ? '\nRicevuta: ${_fmt(x.createdAt)}' : ''}'
+                            ? 'Prenotare Holter per ${_fmt(x.start)}. Nella prenotazione usa «Holter prenotato» quando l\'hai fittato.${x.createdAt != null ? '\nRicevuta: ${_fmt(x.createdAt)}' : ''}'
                             : 'Appuntamento: ${_fmt(x.start)}${x.createdAt != null ? '\nRicevuta: ${_fmt(x.createdAt)}' : ''}',
                       ),
-                      isThreeLine: x.createdAt != null || x.isNoleggio,
+                      isThreeLine: true,
                       onTap: x.readByUid(uid) ? null : () => bookingService.markNotificationRead(x.id),
                     ),
                   ),

@@ -7,6 +7,7 @@ import '../../models/codice_fiscale.dart';
 import '../../models/service_type.dart';
 import '../../theme/brand.dart';
 import '../client/slot_picker.dart' show hhmm;
+import 'ricetta_info.dart';
 
 /// Dialog/schermata staff per modificare TUTTO della prenotazione (anagrafica,
 /// servizio, data/ora, esenzione, pagamento). Codice e stato restano.
@@ -187,6 +188,7 @@ class _EditBookingPageState extends State<EditBookingPage> {
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
           if (!widget.customerOnly) Text('Codice $code · stato invariato. Puoi correggere dati, servizio, data/ora, esenzione e pagamento.',
               style: const TextStyle(fontSize: 14, color: Colors.black54)),
+          if (!widget.customerOnly) HolterNoleggioPanel(a),
           const SizedBox(height: 12),
           const Text('Correggi dati cliente', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Brand.primary)),
           const Text('Telefono, email e nome vengono aggiornati anche nel profilo cliente collegato. L’email di accesso resta invariata. Le ricevute già inviate non vengono reinviate.'),

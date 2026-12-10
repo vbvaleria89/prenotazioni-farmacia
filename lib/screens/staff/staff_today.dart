@@ -161,6 +161,7 @@ class _Tile extends StatelessWidget {
       if (a.blocksRoom) ('Libera', Icons.meeting_room, () => run(() => bookingService.freeRoom(a))),
     ];
     final primary = <(String, IconData, Color, VoidCallback?)>[
+      if (a.holterDaFittare) ('Holter prenotato', Icons.precision_manufacturing_outlined, const Color(0xFFB45309), () => run(() => bookingService.markHolterFittato(a))),
       if (a.status == AppointmentStatus.inAttesa) ('Conferma', Icons.check, const Color(0xFF2E9E4F), () => run(() => bookingService.confirm(a))),
       if (a.blocksRoom) ('Annulla', Icons.close, const Color(0xFFC62828), () => annullaPrenotazione(context, a)),
       if (a.rimborsoPending) ('Rimborsato', Icons.currency_exchange, const Color(0xFF9B2C2C), () => segnaRimborsato(context, a)),
@@ -188,7 +189,8 @@ class _Tile extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             backgroundColor: a.esenzione ? const Color(0xFF2E9E4F) : Colors.grey.shade300,
             label: Text(a.esenzione ? 'Con esenzione' : 'Senza esenzione', style: TextStyle(color: a.esenzione ? Colors.white : Colors.black87)))),
-          Wrap(spacing: 6, children: [PagatoBadge(a), RimborsoBadge(a)]),
+          Wrap(spacing: 6, children: [PagatoBadge(a), RimborsoBadge(a), HolterNoleggioBadge(a)]),
+          HolterNoleggioPanel(a),
           RicettaInfo(a),
           if (showSecondary.isNotEmpty || showPrimary.isNotEmpty) ...[
             const SizedBox(height: 10),

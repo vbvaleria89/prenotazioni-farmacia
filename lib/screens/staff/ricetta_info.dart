@@ -414,3 +414,103 @@ class RimborsoBadge extends StatelessWidget {
   }
 }
 
+/// Badge secondo Holter: da fittare / fittato.
+class HolterNoleggioBadge extends StatelessWidget {
+  final Appointment a;
+  final bool? markedFittato;
+  const HolterNoleggioBadge(this.a, {super.key, this.markedFittato});
+  @override
+  Widget build(BuildContext context) {
+    final fittato = markedFittato == true || a.holterFittato;
+    final daFittare = !fittato && a.holterDaFittare;
+    if (daFittare) {
+      return const Pill('Ricorda: prenota Holter', bg: Color(0xFFFFEDD5), fg: Color(0xFFB45309), icon: Icons.precision_manufacturing_outlined);
+    }
+    if (fittato && (a.hasHolterNoleggio || markedFittato == true)) {
+      return const Pill('Holter fittato', bg: Color(0xFFD9F2E3), fg: Color(0xFF1E6B3A), icon: Icons.check_circle_outline);
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+String holterNoleggioReminder(Appointment a) {
+  final dd = a.start.day.toString().padLeft(2, '0');
+  final mm = a.start.month.toString().padLeft(2, '0');
+  final hh = a.start.hour.toString().padLeft(2, '0');
+  final min = a.start.minute.toString().padLeft(2, '0');
+  return 'Prenotare Holter per la prenotazione del $dd/$mm/${a.start.year} alle $hh:$min'
+      '${a.customerName.isEmpty ? '' : ' · ${a.customerName}'}';
+}
+
+/// Badge + promemoria + bottone «Holter prenotato» finché non è fittato.
+class HolterNoleggioPanel extends StatefulWidget {
+  final Appointment a;
+  final bool showBadge;
+  const HolterNoleggioPanel(this.a, {super.key, this.showBadge = false});
+
+  @override
+  State<HolterNoleggioPanel> createState() => _HolterNoleggioPanelState();
+}
+
+class _HolterNoleggioPanelState extends State<HolterNoleggioPanel> {
+  bool _marked = false;
+  bool _busy = false;
+
+  Appointment get a => widget.a;
+  bool get _fittato => _marked || a.holterFittato;
+  bool get _daFittare => !_fittato && a.holterDaFittare;
+
+  @override
+  Widget build(BuildContext context) {
+    if (a.status == AppointmentStatus.annullato) return const SizedBox.shrink();
+    if (!a.hasHolterNoleggio && !_marked) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (widget.showBadge) HolterNoleggioBadge(a, markedFittato: _marked),
+        if (_fittato)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Pill('Holter fittato', bg: Color(0xFFD9F2E3), fg: Color(0xFF1E6B3A), icon: Icons.check_circle_outline),
+            ),
+          )
+        else if (_daFittare)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF7ED),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFB45309).withValues(alpha: 0.35)),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(holterNoleggioReminder(a), style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFB45309))),
+              const SizedBox(height: 4),
+              const Text('Secondo apparecchio: finché non lo segni come fittato resta questo promemoria.', style: TextStyle(fontSize: 13, color: Color(0xFF9A3412))),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
+                onPressed: _busy ? null : () async {
+                  final m = ScaffoldMessenger.of(context);
+                  setState(() => _busy = true);
+                  try {
+                    await bookingService.markHolterFittato(a);
+                    if (mounted) setState(() { _marked = true; _busy = false; });
+                    m.showSnackBar(const SnackBar(content: Text('Holter segnato come fittato')));
+                  } catch (e) {
+                    if (mounted) setState(() => _busy = false);
+                    m.showSnackBar(SnackBar(content: Text('Operazione non riuscita: $e')));
+                  }
+                },
+                icon: const Icon(Icons.check),
+                label: Text(_busy ? 'Salvataggio…' : 'Holter prenotato'),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+}
+
