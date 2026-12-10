@@ -49,10 +49,15 @@ class Appointment {
   final String? rimozioneDi;
   /// Id della rimozione collegata, se questo appuntamento è l'applicazione.
   final String? rimozioneId;
+  /// Secondo Holter da fittare: `daFittare` | `fittato` | null.
+  final String? holterNoleggio;
+
+  static const holterDaFittareValue = 'daFittare';
+  static const holterFittatoValue = 'fittato';
 
   Appointment({required this.id, required this.service, required this.start, DateTime? end, required this.customerName, required this.phone, this.email,
       this.status = AppointmentStatus.inAttesa, this.createdBy, this.calendarEventId, this.employeeId, this.employeeNome, this.esenzione = false, this.ricettaNumero, this.ricettaNote, this.ricettaFoto = false, this.pagato = false, this.metodoPagamento, this.clienteUid, this.clienteAccount, this.codiceFiscale,
-      this.roomId = kStanza1, this.roomName, this.deviceId, this.deviceHoldHours, this.annullatoDa, this.annullatoAt, this.rimborsoRichiesto = false, this.rimborsoStato, this.rimborsoAt, this.clienteChiamato = false, this.rimozioneDi, this.rimozioneId})
+      this.roomId = kStanza1, this.roomName, this.deviceId, this.deviceHoldHours, this.annullatoDa, this.annullatoAt, this.rimborsoRichiesto = false, this.rimborsoStato, this.rimborsoAt, this.clienteChiamato = false, this.rimozioneDi, this.rimozioneId, this.holterNoleggio})
       : end = end ?? start.add(service.duration);
 
   bool get isRimozione => (rimozioneDi ?? '').isNotEmpty;
@@ -65,6 +70,9 @@ class Appointment {
   DateTime get deviceHoldEnd => start.add(Duration(hours: effectiveHoldHours));
   bool get rimborsoPending => rimborsoRichiesto && rimborsoStato == 'pending';
   bool get rimborsoDone => rimborsoStato == 'done';
+  bool get holterDaFittare => holterNoleggio == holterDaFittareValue;
+  bool get holterFittato => holterNoleggio == holterFittatoValue;
+  bool get hasHolterNoleggio => holterDaFittare || holterFittato;
 
   /// Fine slot già passata (end ≤ now).
   bool isEnded([DateTime? now]) {
@@ -137,6 +145,11 @@ class Appointment {
       clienteChiamato: (m['clienteChiamato'] ?? false) as bool,
       rimozioneDi: (m['rimozioneDi'] as String?)?.trim().isNotEmpty == true ? (m['rimozioneDi'] as String).trim() : null,
       rimozioneId: (m['rimozioneId'] as String?)?.trim().isNotEmpty == true ? (m['rimozioneId'] as String).trim() : null,
+      holterNoleggio: () {
+        final v = (m['holterNoleggio'] as String?)?.trim();
+        if (v == holterDaFittareValue || v == holterFittatoValue) return v;
+        return null;
+      }(),
     );
   }
 
@@ -169,6 +182,7 @@ class Appointment {
         if (usesDevice) 'deviceHoldHours': effectiveHoldHours,
         if (isRimozione) 'rimozioneDi': rimozioneDi,
         if ((rimozioneId ?? '').isNotEmpty) 'rimozioneId': rimozioneId,
+        if (holterNoleggio != null) 'holterNoleggio': holterNoleggio,
         'createdAt': FieldValue.serverTimestamp(),
       };
 }

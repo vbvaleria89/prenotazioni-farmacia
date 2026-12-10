@@ -241,6 +241,25 @@ class BookingService extends ChangeNotifier {
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     }
+    await _backfillHolterNoleggioFromNotifications();
+  }
+
+  /// Allinea prenotazioni già notificate come noleggio al campo `holterNoleggio=daFittare`.
+  Future<void> _backfillHolterNoleggioFromNotifications() async {
+    try {
+      final q = await _db.collection('notifications').where('type', isEqualTo: 'noleggio').limit(80).get();
+      for (final d in q.docs) {
+        final id = (d.data()['appointmentId'] ?? '').toString();
+        if (id.isEmpty) continue;
+        final ap = await _appts.doc(id).get();
+        if (!ap.exists) continue;
+        final cur = (ap.data()?['holterNoleggio'] ?? '').toString();
+        if (cur == Appointment.holterDaFittareValue || cur == Appointment.holterFittatoValue) continue;
+        final status = (ap.data()?['status'] ?? '').toString();
+        if (status == AppointmentStatus.annullato.name) continue;
+        await ap.reference.set({'holterNoleggio': Appointment.holterDaFittareValue}, SetOptions(merge: true));
+      }
+    } catch (_) {}
   }
 
   /// Sposta su `holter-pressorio` prenotazioni e hold che erano finiti sotto l'apparecchio cardiaco.
@@ -797,12 +816,40 @@ class BookingService extends ChangeNotifier {
     required ServiceType service,
     required DateTime start,
     required String customerName,
+    String? previousHolterNoleggio,
   }) {
-    if (needs) {
-      _writeNoleggio(tx, appointmentId, service, start, customerName);
-    } else if (snap.exists) {
-      tx.delete(snap.reference);
+    if (!needs) {
+      if (snap.exists) tx.delete(snap.reference);
+      return;
     }
+    // Già segnato fittato: niente notifica di sollecito.
+    if (previousHolterNoleggio == Appointment.holterFittatoValue) {
+      if (snap.exists) tx.delete(snap.reference);
+      return;
+    }
+    _writeNoleggio(tx, appointmentId, service, start, customerName);
+  }
+
+  String? _holterNoleggioState({required bool needs, String? previous}) {
+    if (!needs) return null;
+    if (previous == Appointment.holterFittatoValue) return Appointment.holterFittatoValue;
+    return Appointment.holterDaFittareValue;
+  }
+
+  /// Staff/admin: il secondo Holter è stato fittato / prenotato presso il fornitore.
+  Future<void> markHolterFittato(Appointment a) async {
+    if (!a.holterDaFittare) return;
+    await _appts.doc(a.id).update({
+      'holterNoleggio': Appointment.holterFittatoValue,
+      'holterFittatoAt': FieldValue.serverTimestamp(),
+      'holterFittatoBy': _auth.currentUser?.uid,
+      'updatedBy': _auth.currentUser?.uid,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    try {
+      await _noleggioRef(a.id).delete();
+    } catch (_) {}
+    notifyListeners();
   }
 
   /// Primo inizio libero >= [requested]: fine dell'occupazione in conflitto, poi (se esistono) il primo slot in fascia.
@@ -1226,7 +1273,8 @@ class BookingService extends ChangeNotifier {
       if (current is Map) current.forEach((key, value) => nextBlocks[key.toString()] = value);
       nextBlocks[ref.id] = _blockMap(start, end, AppointmentStatus.inAttesa.name, chosen, empId, service);
       a = Appointment(id: ref.id, service: service, start: start, customerName: name, phone: phone, email: mail, codiceFiscale: cf,
-          clienteUid: clienteUid, createdBy: _auth.currentUser?.uid, esenzione: esenzione, ricettaNumero: ricettaNumero, ricettaNote: ricettaNote, ricettaFoto: ricettaFotoB64 != null, pagato: paid, metodoPagamento: paid ? metodo : null, employeeId: empId, employeeNome: empNome, roomId: chosen, deviceId: devId, deviceHoldHours: devHours, rimozioneId: removalRef?.id);
+          clienteUid: clienteUid, createdBy: _auth.currentUser?.uid, esenzione: esenzione, ricettaNumero: ricettaNumero, ricettaNote: ricettaNote, ricettaFoto: ricettaFotoB64 != null, pagato: paid, metodoPagamento: paid ? metodo : null, employeeId: empId, employeeNome: empNome, roomId: chosen, deviceId: devId, deviceHoldHours: devHours, rimozioneId: removalRef?.id,
+          holterNoleggio: needsRental ? Appointment.holterDaFittareValue : null);
       tx.set(lock, {'touched': FieldValue.serverTimestamp(), 'blocks': nextBlocks}, SetOptions(merge: true));
       if (service.usesDevice) {
         final holdEnd = _deviceWindowEnd(service, start);
@@ -1374,6 +1422,7 @@ class BookingService extends ChangeNotifier {
       'updatedBy': uid,
       'annullatoDa': staff ? 'staff' : 'cliente',
       'annullatoAt': FieldValue.serverTimestamp(),
+      'holterNoleggio': null,
     };
     if (needsRefund) {
       upd['rimborsoRichiesto'] = true;
@@ -1506,6 +1555,7 @@ class BookingService extends ChangeNotifier {
         'employeeNome': empNome,
         if (service.usesDevice) 'deviceId': service.deviceId,
         if (service.usesDevice) 'deviceHoldHours': _deviceWindowHours(service, start),
+        'holterNoleggio': _holterNoleggioState(needs: needsRental, previous: a.holterNoleggio),
         'updatedBy': _auth.currentUser?.uid,
         'riprogrammatoDa': staff ? 'staff' : 'cliente',
         'riprogrammatoAt': FieldValue.serverTimestamp(),
@@ -1518,6 +1568,7 @@ class BookingService extends ChangeNotifier {
         service: service,
         start: start,
         customerName: a.customerName,
+        previousHolterNoleggio: a.holterNoleggio,
       );
     });
     } on _DeviceBusyInTx {
@@ -1726,6 +1777,7 @@ class BookingService extends ChangeNotifier {
 
     final customer = await _linkedCustomer(a);
     final corrections = _customerCorrections(a, nome, tel, mail);
+    var needsRental = false;
     try {
     await _db.runTransaction((tx) async {
       final customerDoc = customer == null ? null : await tx.get(customer);
@@ -1748,7 +1800,7 @@ class BookingService extends ChangeNotifier {
       if (newUsesDevice && deviceHoldChanged) {
         _assertDeviceFreeTx(service, start, holdsNow, excludeId: a.id);
       }
-      final needsRental = newUsesDevice && _deviceNeedsRental(service, start, holdsNow, excludeId: a.id);
+      needsRental = newUsesDevice && _deviceNeedsRental(service, start, holdsNow, excludeId: a.id);
       final (personFrom, personTo) = HolterFollowUp.personWindowFor(service, start, end, isRimozione: a.isRimozione);
       final bufferFor = a.isRimozione ? null : service;
 
@@ -1813,6 +1865,7 @@ class BookingService extends ChangeNotifier {
         'roomName': Room.registry[roomId]?.nome,
         'deviceId': newUsesDevice ? service.deviceId : null,
         'deviceHoldHours': newUsesDevice ? _deviceWindowHours(service, start) : null,
+        'holterNoleggio': _holterNoleggioState(needs: needsRental, previous: a.holterNoleggio),
         'updatedBy': _auth.currentUser?.uid,
         'updatedAt': FieldValue.serverTimestamp(),
       };
@@ -1845,6 +1898,7 @@ class BookingService extends ChangeNotifier {
         service: service,
         start: start,
         customerName: nome,
+        previousHolterNoleggio: a.holterNoleggio,
       );
 
       if (customerDoc?.exists == true && corrections.isNotEmpty) {
@@ -1900,6 +1954,7 @@ class BookingService extends ChangeNotifier {
       deviceHoldHours: newUsesDevice ? _deviceWindowHours(service, start) : null,
       rimozioneDi: a.rimozioneDi,
       rimozioneId: a.rimozioneId,
+      holterNoleggio: _holterNoleggioState(needs: needsRental, previous: a.holterNoleggio),
     );
   }
 

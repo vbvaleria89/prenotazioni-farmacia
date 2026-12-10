@@ -149,6 +149,8 @@ class _StaffBookingListState extends State<StaffBookingList> {
           IconButton(tooltip: 'Ricetta', onPressed: () => apriRicetta(context, a), icon: const Icon(Icons.medication_outlined, color: Color(0xFF32448C))),
         if (a.blocksRoom)
           IconButton(tooltip: 'Riprogramma', onPressed: () => apriRiprogramma(context, a, asStaff: true), icon: const Icon(Icons.event_repeat, color: Color(0xFF32448C))),
+        if (a.holterDaFittare)
+          IconButton(tooltip: 'Holter prenotato / fittato', onPressed: () => _run(() => bookingService.markHolterFittato(a)), icon: const Icon(Icons.precision_manufacturing_outlined, color: Color(0xFFB45309))),
         if (a.blocksRoom && a.status == AppointmentStatus.inAttesa)
           IconButton(tooltip: 'Conferma', onPressed: () => _run(() => bookingService.confirm(a)), icon: const Icon(Icons.check, color: Colors.green)),
         if (a.blocksRoom) IconButton(tooltip: 'Annulla', onPressed: () => annullaPrenotazione(context, a), icon: const Icon(Icons.close, color: Colors.red)),
@@ -206,14 +208,17 @@ class _StaffBookingListState extends State<StaffBookingList> {
                   title: Text('${_data(a.start)} ${hhmm(a.start)} · ${a.customerName}'),
                   subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('${a.service.name} · ${a.stanzaLabel} · Tel. ${a.phone}'),
-                    Wrap(spacing: 6, children: [StatoBadge(a.effectiveStatus()), PagatoBadge(a), RimborsoBadge(a)]), _azioni(a)]),
+                    Wrap(spacing: 6, children: [StatoBadge(a.effectiveStatus()), PagatoBadge(a), RimborsoBadge(a), HolterNoleggioBadge(a)]),
+                    HolterNoleggioPanel(a),
+                    _azioni(a),
+                  ]),
                 ))]);
               }
               return SingleChildScrollView(child: SizedBox(width: c.maxWidth, child: DataTable(
                 showCheckboxColumn: true,
                 sortColumnIndex: _sortCol, sortAscending: _asc,
                 onSelectAll: (v) => setState(() => v == true ? _sel.addAll(rows.map((a) => a.id)) : _sel.removeAll(rows.map((a) => a.id))),
-                columnSpacing: 16, dataRowMinHeight: 44, dataRowMaxHeight: 56,
+                columnSpacing: 16, dataRowMinHeight: 44, dataRowMaxHeight: 72,
                 columns: [
                   DataColumn(label: const Text('Data'), onSort: _sort), DataColumn(label: const Text('Ora'), onSort: _sort), DataColumn(label: const Text('Cliente'), onSort: _sort),
                   DataColumn(label: const Text('Telefono'), onSort: _sort), DataColumn(label: const Text('Servizio'), onSort: _sort), DataColumn(label: const Text('Codice'), onSort: _sort),
@@ -227,7 +232,7 @@ class _StaffBookingListState extends State<StaffBookingList> {
                   DataCell(Text('${a.service.name} · ${a.stanzaLabel}')),
                   DataCell(Text(a.id.substring(0, 6).toUpperCase())),
                   DataCell(StatoBadge(a.effectiveStatus())),
-                  DataCell(Wrap(spacing: 4, children: [PagatoBadge(a), RimborsoBadge(a)])),
+                  DataCell(Wrap(spacing: 4, runSpacing: 2, children: [PagatoBadge(a), RimborsoBadge(a), HolterNoleggioBadge(a)])),
                   DataCell(_azioni(a)),
                 ])],
               )));

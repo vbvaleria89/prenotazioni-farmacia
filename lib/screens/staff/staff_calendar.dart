@@ -372,12 +372,14 @@ class _StaffCalendarState extends State<StaffCalendar> {
                   decoration: BoxDecoration(
                     color: _colorFor(a).withValues(alpha: 0.92),
                     borderRadius: BorderRadius.circular(2),
-                    border: a.effectiveStatus() == AppointmentStatus.inAttesa
-                        ? Border.all(color: const Color(0xFFE8A317), width: 1)
-                        : null,
+                    border: a.holterDaFittare
+                        ? Border.all(color: const Color(0xFFB45309), width: 1.5)
+                        : (a.effectiveStatus() == AppointmentStatus.inAttesa
+                            ? Border.all(color: const Color(0xFFE8A317), width: 1)
+                            : null),
                   ),
                   child: Text(
-                    '${hhmm(a.start)} ${a.service.name}',
+                    '${a.holterDaFittare ? '⚠ ' : ''}${hhmm(a.start)} ${a.service.name}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 9, color: _fgFor(a), fontWeight: FontWeight.w600, height: 1.1),
@@ -549,26 +551,29 @@ class _StaffCalendarState extends State<StaffCalendar> {
           borderRadius: BorderRadius.circular(4),
           onTap: () => _openDetail(a),
           child: Container(
-            decoration: pending
+            decoration: (a.holterDaFittare || pending)
                 ? BoxDecoration(
                     borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: const Color(0xFFE8A317), width: 1.5),
+                    border: Border.all(
+                      color: a.holterDaFittare ? const Color(0xFFB45309) : const Color(0xFFE8A317),
+                      width: a.holterDaFittare ? 2 : 1.5,
+                    ),
                   )
                 : null,
             padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
-                '${hhmm(a.start)}–${hhmm(a.end)}',
+                '${a.holterDaFittare ? '⚠ ' : ''}${hhmm(a.start)}–${hhmm(a.end)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 10, color: fg, fontWeight: FontWeight.w700, height: 1.1),
               ),
               if (clampedH >= 28)
                 Text(
-                  a.service.name,
+                  a.holterDaFittare ? 'Prenotare Holter · ${a.service.name}' : a.service.name,
                   maxLines: clampedH >= 44 ? 2 : 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: fg, height: 1.15),
+                  style: TextStyle(fontSize: 10, color: fg, height: 1.15, fontWeight: a.holterDaFittare ? FontWeight.w700 : FontWeight.w400),
                 ),
               if (clampedH >= 52 && a.customerName.isNotEmpty)
                 Text(
@@ -615,7 +620,8 @@ class _StaffCalendarState extends State<StaffCalendar> {
               if ((a.email ?? '').isNotEmpty) a.email!,
             ].join(' · ')),
           Text('Codice ${a.id.substring(0, 6).toUpperCase()} · ${hhmm(a.start)}–${hhmm(a.end)} · ${a.esenzione ? 'Con esenzione' : 'Senza esenzione'}'),
-          Wrap(spacing: 6, children: [PagatoBadge(a), RimborsoBadge(a)]),
+          Wrap(spacing: 6, children: [PagatoBadge(a), RimborsoBadge(a), HolterNoleggioBadge(a)]),
+          HolterNoleggioPanel(a),
           RicettaInfo(a),
           Wrap(spacing: 4, children: [
             TextButton.icon(
@@ -656,6 +662,12 @@ class _StaffCalendarState extends State<StaffCalendar> {
                 },
                 icon: const Icon(Icons.event_repeat, size: 16, color: _navy),
                 label: const Text('Riprogramma'),
+              ),
+            if (a.holterDaFittare)
+              TextButton.icon(
+                onPressed: () => _run(context, () => bookingService.markHolterFittato(a)),
+                icon: const Icon(Icons.precision_manufacturing_outlined, size: 16, color: Color(0xFFB45309)),
+                label: const Text('Holter prenotato'),
               ),
             if (a.status == AppointmentStatus.inAttesa)
               TextButton.icon(
