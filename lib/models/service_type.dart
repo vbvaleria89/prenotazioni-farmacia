@@ -36,7 +36,7 @@ class ServiceType {
   final Set<int> stanze;
   /// Apparecchio condiviso (collection `devices`). Vuoto = nessuno.
   final String deviceId;
-  /// Ore in cui l'apparecchio resta occupato dopo l'inizio (es. 24 per l'Holter).
+  /// Ore in cui l'apparecchio resta occupato dopo l'inizio (es. 23 per l'Holter).
   final int deviceHoldHours;
   /// Hex `#RRGGBB` per calendario app; allineato a [gcalColorId] (palette Google 1–11).
   final String colore;

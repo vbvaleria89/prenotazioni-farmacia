@@ -3,6 +3,7 @@ import '../../app.dart';
 import '../../models/appointment.dart';
 import '../../models/device.dart';
 import '../../widgets/device_unavailable_dialog.dart';
+import '../../widgets/holter_rental_confirm_dialog.dart';
 import '../../theme/brand.dart';
 import 'slot_picker.dart' show hhmm;
 import '../../widgets/slot_times.dart';
@@ -86,6 +87,10 @@ class _ReschedulePageState extends State<ReschedulePage> {
       ),
     );
     if (ok != true || !mounted) return;
+    if (widget.asStaff) {
+      final go = await confirmHolterRentalIfNeeded(context, a.service, t, excludeId: a.id);
+      if (!go || !mounted) return;
+    }
     setState(() => saving = true);
     final m = ScaffoldMessenger.of(context);
     try {

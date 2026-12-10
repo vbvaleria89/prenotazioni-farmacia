@@ -606,7 +606,7 @@ class _ServiceDialogState extends State<_ServiceDialog> {
                   decoration: const InputDecoration(labelText: 'Pezzi disponibili', hintText: '1'))),
               const SizedBox(width: 12),
               Expanded(child: TextFormField(controller: _deviceHours, keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Occupato per (ore)', hintText: 'es. 24'))),
+                  decoration: const InputDecoration(labelText: 'Occupato per (ore)', hintText: 'es. 23'))),
             ]),
             SwitchListTile(contentPadding: EdgeInsets.zero, activeThumbColor: Brand.green, title: const Text('Solo in giorni dedicati'),
                 value: _dedicati, onChanged: (v) => setState(() => _dedicati = v)),
